@@ -1,8 +1,6 @@
 # dsh-message-forward 测试
 
-针对 `lib/client.js` 的回归测试。其中 5 套基于**真实 DSH DOM 契约**（从 `app.asar` 里的
-`ui-chat` 源码提取的类名与 `data-*` 属性）在 jsdom 中复现；其余为纯静态检查或纯函数验证
-（切片执行会话业务函数、扫 CSS / 源码文本），不造 DOM。
+覆盖客户端 DOM、接续规则、宿主请求计数和接续编排。客户端测试按**真实 DSH DOM 契约**（从 `app.asar` 中 `ui-chat` 源码提取的类名与 `data-*` 属性）在 jsdom 中复现；宿主测试用受控服务 mock 验证失败路径、幂等性和时序，不产生真实模型费用。
 
 ```bash
 node tests/run.mjs                 # 默认：任何 SKIP 都算失败
@@ -19,9 +17,9 @@ cd tests && npm i --no-save jsdom react@18 react-dom@18
 
 | 依赖 | 谁要 | 说明 |
 |---|---|---|
-| 无 | `test-conformance.mjs`、`test-session.mjs`、`test-forward-wrap.mjs`、`test-css-tokens.mjs`、`test-mobile.mjs` | 纯静态 / 纯函数检查：读源码与 CSS、切片执行会话业务函数，不造 DOM |
+| 无 | `test-conformance.mjs`、`test-session.mjs`、`test-forward-wrap.mjs`、`test-css-tokens.mjs`、`test-mobile.mjs`、`test-handoff-rules.mjs`、`test-handoff-runtime.mjs`、`test-handoff-host.mjs` | 纯静态 / 纯函数检查：读源码与 CSS、切片执行会话业务函数，不造 DOM |
 | `jsdom` | `test-extract.mjs`、`test-batch.mjs`、`test-decorator.mjs` | 造真实 DOM 跑提取 / 装饰器 |
-| `jsdom` + `react` / `react-dom` | `test-primitives.mjs`、`test-entry.mjs` | **`test-entry.mjs` 是唯一真正调 `apply()` 的端到端覆盖**，`test-primitives.mjs` 用 `react-dom/server` 渲染原语；插件运行时从 DSH 的浏览器模块表里取 react，测试环境得自己装 |
+| `jsdom` + `react` / `react-dom` | `test-primitives.mjs`、`test-entry.mjs`、`test-handoff-ui.mjs` | `test-entry.mjs` 和 `test-handoff-ui.mjs` 加载真实浏览器产物，`test-primitives.mjs` 用 `react-dom/server` 渲染原语；插件运行时从 DSH 的浏览器模块表里取 react，测试环境得自己装 |
 
 > **一条命令装完。** `npm i --no-save X` 会把其它同样是 `--no-save` 装进来的包清掉
 > （表现为输出里的 `removed N packages`），分两次装会让先前那次的依赖消失，测试随即以
@@ -49,11 +47,15 @@ cd tests && npm i --no-save jsdom react@18 react-dom@18
 | `test-mobile.mjs` | 移动端适配：`max-width:720px` 断点存在且与 `dsh-mobile` 对齐；`clampCenter()` 把提示气泡夹进视口（含 **-50..425 共 951 个位置的扫描**，任何位置都不许溢出）；`data-side` 的 transform 确实组合了 `--dsh-mf-tooltip-shift`（只设 `left` 不组 transform 会静默失效）；44px 触摸目标（图标按钮走 `::after` 撑点击区、关闭按钮直接放大、工具条按钮 `min-height`）；勾选框装订线同步加宽；`safe-area-inset-bottom`；快捷面板高度收紧；桌面端规则未被改动 |
 | `test-decorator.mjs` | 多选装饰器，**跑真实的 `setupBatchDecorator()`**（fake document / getComputedStyle / MutationObserver + 真实 batchStore）：装订线 class、只给 `position:static` 的宿主补定位并打标记、真实点击翻转选中态、退出多选与 `cleanup()` 两条路径都把注入节点 / 注入类名 / 内联 `position` 清干净（含摘掉空 `style=""`）、`role=checkbox` / `aria-checked`、迟到的防抖不能再装饰回来。工具条 portal（`portalToBody` / `BatchToolbarPortal`）只是**源码级正则不变量**，不在本套件的 DOM 覆盖里 |
 | `test-primitives.mjs` | 自有原语 `MfButton` / `MfInput` / `MfModal` / `MfToast` / `MfTooltip` 的 props 契约与渲染标记（`dsh-mf-button-*` 等），用 `react-dom/server` 而不是靠读源码 |
-| `test-entry.mjs` | **端到端入口（唯一调 `apply()` 的套件）**：用 stub 的 `window.__ModuleLoader__` 接住整个浏览器产物，用 mock ctx 调 `apply()`，检查槽位 / 命令 / 词表登记、`ctx.effect` 都返回清理函数、注入的转发按钮与多选勾选框在真实 DOM 契约下生效、**卸载后不留残留且迟到的防抖定时器不能复活装饰** |
+| `test-entry.mjs` | **客户端端到端入口**：用 stub 的 `window.__ModuleLoader__` 接住整个浏览器产物，用 mock ctx 调 `apply()`，检查槽位 / 命令 / 词表登记、`ctx.effect` 都返回清理函数、注入的转发按钮与多选勾选框在真实 DOM 契约下生效、**卸载后不留残留且迟到的防抖定时器不能复活装饰** |
+| `test-handoff-rules.mjs` | 默认关闭、精确 provider/model 匹配、空表禁用、重复身份与阈值顺序拒绝 |
+| `test-handoff-runtime.mjs` | 请求预占与持久化、历史估计、重试、恢复与规则匹配 |
+| `test-handoff-host.mjs` | 摘要新鲜度、源会话 idle/活动检查、目标继承、幂等投递及失败恢复 |
+| `test-handoff-ui.mjs` | 设置读取与版本检查、表单校验、规则保存与错误状态 |
 
 ## 宿主契约漂移检测（`host-drift.mjs`，不在 `run.mjs` 里）
 
-上面 10 套全部跑在本仓复刻的 DOM 契约上：宿主把 `data-chat-flow-kind` 改成别的名字，它们照样全绿。
+客户端 DOM 测试复刻宿主契约；宿主更改属性或接口后，mock 测试仍可能通过。
 `host-drift.mjs` 补的正是这个缺口——它不造 DOM，直接读**装着的那份宿主 bundle**
 （`/Applications/DeepSeek Harness.app/Contents/Resources/app.asar`，可用 `DSH_HOST_ASAR` 覆盖），
 按 `lib/client.js` 真正引用的地方逐条核对标识符是否还在。

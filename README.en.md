@@ -18,6 +18,7 @@
 - [Key Features](#key-features)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
+- [Model Request Limits and Continuation](#model-request-limits-and-continuation)
 - [Architecture & Technical Design](#architecture--technical-design)
 - [Specification Compliance](#specification-compliance)
 - [Development & Testing](#development--testing)
@@ -143,6 +144,28 @@ The plugin registers via `cordis.patch.yml`. The host-side entrypoint is `lib/in
 
 ---
 
+## Model Request Limits and Continuation
+
+Open continuation settings in the conversation header and add rules using exact provider and model IDs. Rules persist in the current DSH configuration across restarts. An empty rule list disables management for every model; unconfigured routes are off.
+
+| Mode | Behavior |
+|---|---|
+| Off | No automatic counting, summary requests, or continuation sessions |
+| Remind | Report estimated usage and leave continuation to the user |
+| Auto | Request a checkpoint early, stop the source near the rollover threshold, and deliver a summary to an independent session when ready |
+
+Each rule sets a conservative `limit`, `checkpointAt` and `rolloverAt`, with `checkpointAt < rolloverAt < limit`. The editable preset for `magpie-responses / xingchi/gpt-6.1-sol` is off with 100 / 80 / 85. These numbers are not a guarantee of the supplier's actual limit. A model with a 200-request allowance could use 200 / 170 / 180.
+
+One request means a host model attempt, including generations after tool calls and retries. It is not one user message. Existing history uses a conservative baseline. New attempts reserve and persist their count before dispatch, so a crash can overcount. This is a local estimate, not the supplier's authoritative balance; account quotas and rate limits still apply.
+
+The source history is retained. An independent target receives the task summary: unfinished goals, constraints, completed actions, files, checks and next steps. It must verify external actions before repeating them. Active source tools or background tasks, missing or stale checkpoints, and settings that cannot be inherited safely pause continuation with a reason. Accepted delivery only confirms receipt of the input, not a successful model response.
+
+Generating a useful summary requires model cooperation, so exact-threshold completion is not guaranteed. If a checkpoint is missing, inspect the failure and available budget before changing thresholds to allow a fresh summary. Do not continue from a stale checkpoint as if it covered the latest work. Summarization, target input and cache rebuilding cost extra; the feature defaults to off.
+
+For disk errors, active background tasks or failed delivery, address the source notice first, save the rule as off, then save it as auto again. The host retries the same target and request ID when the source is idle, without another source model tool call. Remind mode resumes delivery only if an explicit manual continuation request was already saved. New source input after a target plan exists does not silently replace the checkpoint: its content stays in the source log and notice for manual forwarding to the target. If no target plan exists and the checkpoint is stale, increase the rollover headroom and send input to the source so it can refresh the summary.
+
+---
+
 ## Architecture & Technical Design
 
 ### Host Extension Points
@@ -217,15 +240,15 @@ Audited against the DSH `cordis-plugin-development` specification:
 
 | Specification Requirement | Plugin Implementation |
 |---|---|
-| **Host Export Shape** | `lib/index.js` strictly exports `apply(ctx)`. Does not export `name` (ID is resolved from `cordis.patch.yml`). |
+| **Host Export Shape** | `lib/index.js` exports `Config`, `inject`, and `apply(ctx, config)`. Does not export `name` (ID is resolved from `cordis.patch.yml`). |
 | **Client Bundle Registration** | `lib/client.js` invokes `window.__ModuleLoader__.load({ id, factory })` using exact package name (`dsh-message-forward`). |
-| **Dependency Boundary** | No runtime `require` of any `@deepseek-ai/*` package (including `dsh-client-ui-primitives`); only `react` / `react-dom` are taken from the browser module table. Host packages appear in `peerDependencies` + `dsh.client.inject` purely to declare **activation order and injected surface** (slots, locale and session services are injected by the host) — that is not a `require`. |
+| **Dependency Boundary** | No runtime `require` of any `@deepseek-ai/*` package (including `dsh-client-ui-primitives`); only `react` / `react-dom` are taken from the browser module table. Client service activation is declared in `dsh.client.inject`. The host continuation modules use declared dependencies for settings, session and model request extension points. |
 | **Dynamic Theme Tokens** | Structural colors and layers come from `--dsw-alias-*` tokens; a few intentional accents (role badges) keep fixed values and do not follow dark/light inversion. Regression tests only assert that every referenced token really exists (`test-css-tokens.mjs`) — they do not check for hardcoded colors. |
-| **i18n & Client Locale** | 115 UI text entries registered under `locale` namespace `dsh-message-forward` with fallback to internal dictionaries. |
+| **i18n & Client Locale** | UI text entries registered under `locale` namespace `dsh-message-forward` with fallback to internal dictionaries. |
 | **Resource Cleanup** | All event listeners, DOM observers, slot registrations, and style injections return teardown functions within `ctx.effect`. |
 | **Slot Injection Pattern** | Standardized `ctx.slots.inject(owner, () => ctx.slots.register(...))` pattern with unique `id` and locale bindings. |
 | **Display Metadata** | Metadata configured in `locale/en.json` and `locale/zh.json`; package entrypoints properly exposed in `package.json`. |
-| **Non-Intrusive Event Bus** | Does not mutate or append custom types to core session event streams. |
+| **Non-Intrusive Event Bus** | The client does not mutate host events. Host continuation state uses the supported custom session events for reservations, checkpoints and delivery. |
 
 > **User Message Actions Rationale**: DSH currently provides `conversation.chat.assistant-actions` but lacks a dedicated slot for user messages. The plugin bridges this gap using a minimal, defensive `MutationObserver` targeting `[data-clock='start']`. Injected nodes are strictly tracked and completely cleaned up on unmount without mutating native DOM nodes or inline styles. Coverage (`test-entry.mjs`) spans injection, re-mount, ARIA state, locale lookups and unmount — against the DOM contract replicated inside this repo, so a change in the real host DOM is not self-detectable here.
 
@@ -236,7 +259,7 @@ Audited against the DSH `cordis-plugin-development` specification:
 Run the automated regression test suite:
 
 ```bash
-node tests/run.mjs        # 10 suites, 608 assertions
+node tests/run.mjs        # All DOM, rules, runtime, host and settings regression suites
 ```
 
 > `run.mjs` treats skipped suites as failures by default to prevent dependency blind spots. Use `--allow-skip` only when intentionally bypassing specific local environments.
@@ -257,7 +280,7 @@ node tests/run.mjs        # 10 suites, 608 assertions
 
 ### Host Contract Drift Check (not part of `run.mjs`)
 
-All ten suites above run against the DOM contract replicated inside this repo — rename an attribute in the host and they stay green. `tests/host-drift.mjs` closes that gap: it builds no DOM, reads the **installed host bundle** directly, and verifies every identifier the plugin actually depends on, alongside the host version and its place in the compatibility matrix.
+The DOM suites use the host contract replicated in this repo; continuation suites use host-protocol mocks. Neither proves compatibility with every host release. `tests/host-drift.mjs` closes that gap: it builds no DOM, reads the **installed host bundle** directly, and verifies every identifier the plugin actually depends on, alongside the host version and its place in the compatibility matrix.
 
 ```bash
 node tests/host-drift.mjs                # or: npm run check:host
@@ -278,19 +301,17 @@ For more details, see [tests/README.md](tests/README.md).
 
 ## Security & Permissions Disclosure
 
-- **No outbound requests**: no `fetch` / `WebSocket` / `EventSource`, no telemetry, no third-party server communication. Image transcoding reads the **image URLs already rendered in the conversation** (`blob:` / `data:` / same-origin or remote), implemented with `XMLHttpRequest` + `FileReader`, with off-screen Canvas as the fallback path — so it adds no new outbound traffic, but it does go through a network read API (reading the very image the host already rendered).
-- **Principle of Least Privilege**:
-  - Does not read or modify system environment variables or credentials;
-  - No local filesystem write capability;
-  - No Node.js child processes, shell commands, or dynamic code evaluation;
-  - Runs entirely within DSH's sandboxed client lifecycle and cleans up completely upon unmount.
+- **Communication and costs**: no telemetry or separate third-party backend. Image conversion may read remote image URLs from the conversation. Forwarding and continuation use host session interfaces; automatic summaries and target conversations use the configured model service and incur request costs.
+- **Persistence**: the host settings service stores rules. Request reservations, summaries and continuation state are stored in the source session log and retained with its history.
+- **Permissions**: the target inherits verifiable permission and agent presets. One-shot escalation grants are not copied; unsupported inheritance pauses continuation instead of silently expanding permissions.
+- **Lifecycle**: client cleanup removes DOM nodes, listeners and styles; host cleanup removes request middleware and continuation scheduling. The plugin itself does not execute task shell commands.
 
 ---
 
 ## Compatibility & Host Environment
 
 - **Supported DSH Releases**: `>=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0`. That range states what is *expected* to work; per-release verification is recorded separately in `package.json` under `dsh.compatibility.dshReleases` (currently `0.2.0-rc.1`, `0.2.0-rc.2` and core previews `0.2.1-alpha.1` through `0.2.1-alpha.4`). A release missing from the matrix is not known-broken — it simply has not been checked release by release.
-- **Pure Client Architecture**: Runs entirely as a DSH Client plugin in Webview/browser contexts with no private Node.js kernel bindings, ensuring seamless cross-release stability.
+- **Client and host responsibilities**: extraction and the settings UI run in the Webview/browser; request accounting, checkpoints and delivery run in the Node.js host. Continuation requires settings, request middleware and session control interfaces. The existing DOM compatibility matrix does not mean these new interfaces have been verified on every older release.
 
 ### Checking Host Compatibility Before a Release
 

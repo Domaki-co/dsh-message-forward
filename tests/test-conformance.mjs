@@ -135,15 +135,22 @@ console.log("\n[3] locale 字典（display metadata，readPluginMeta 解析）")
 // =============================================================================
 console.log("\n[4] host 半边（lib/index.js）—— 只能是规范承认的两种形态之一");
 {
-  const hasApplyFn = /export\s+function\s+apply\s*\(/.test(hostSrc);
+  const hasApplyFn = /export\s+(?:async\s+)?function\s+apply\s*\(/.test(hostSrc);
   const hasDefaultClass = /export\s+default\s+class\s/.test(hostSrc);
   ok("导出了 export function apply(ctx) 或默认导出服务类，且两者不混用",
     hasApplyFn !== hasDefaultClass && (hasApplyFn || hasDefaultClass));
   // 规范：`export const name = ...` 不是被承认的导出形态（id 由 patch 的 insert 行决定）。
   ok("没有非规范的 `export const name`", !/export\s+const\s+name\s*=/.test(hostSrc));
-  ok("apply 的形参是 ctx", /export\s+function\s+apply\s*\(\s*_?ctx\b/.test(hostSrc));
-  ok("host 半边没有偷偷 import Harness 内部包（纯客户端插件）",
-    !/@deepseek-ai\//.test(hostSrc.replace(/^\s*\*.*$/gm, "")));
+  ok("apply 的首个形参是 ctx", /export\s+(?:async\s+)?function\s+apply\s*\(\s*_?ctx\b/.test(hostSrc));
+  const hostModules = fs.readdirSync(path.join(root, "lib"))
+    .filter(name => name !== "client.js" && name.endsWith(".js"))
+    .map(name => read(`lib/${name}`)).join("\n");
+  const imports = [...hostModules.matchAll(/(?:from\s*|import\s*\(\s*)["'](@deepseek-ai\/[^"']+)["']/g)]
+    .map(match => match[1].split("/").slice(0, 2).join("/"));
+  const declared = { ...pkg.dependencies, ...pkg.peerDependencies };
+  ok("宿主导入的 Harness 包都声明了依赖", imports.every(name => name in declared));
+  ok("接续功能不依赖个人全局 skill 或 macOS 安装路径",
+    !/\/Applications\/|\.agents\/skills\/xingchi-session-handoff/.test(hostModules));
 }
 
 // =============================================================================
@@ -185,17 +192,21 @@ return { t, registerLocale, MF_ZH, MF_EN, LOCALE_NS };`,
     onlyZh.length === 0 && onlyEn.length === 0);
   ok("英文词表里没有遗留中文（未翻译条目）",
     enKeys.every((k) => !/[\u4e00-\u9fff]/.test(String(loc.MF_EN[k]))));
-
-  // 源码里凡是用 t("key") 取文案的地方，key 都必须在词表里（否则界面上会直接漏出 key）
-  const usedKeys = [...new Set(
-    [...clientSrc.matchAll(/(?<![\w$.])t\(\s*"([a-z][\w.-]*)"/g)].map((m) => m[1]),
-  )];
+  // Check literal keys and every finite suffix used by concatenated settings keys.
+  const dynamicKeys = {
+    "handoff.": ["provider", "model", "mode", "limit", "checkpointAt", "rolloverAt", "missing", "ambiguous", "unavailable", "invalidStored", "loadFailed", "saveFailed"],
+    "handoff.mode.": ["off", "remind", "auto"],
+    "handoff.help.": ["off", "remind", "auto"],
+    "handoff.invalid.": ["identity", "mode", "integer", "order", "duplicate"],
+  };
+  const keyCalls = [...clientSrc.matchAll(/(?<![\w$.])t\(\s*"([a-z][\w.-]*)"(\s*\+)?/g)];
+  const unknownDynamic = keyCalls.filter((m) => m[2] && !(m[1] in dynamicKeys)).map((m) => m[1]);
+  ok("动态文案前缀都有有限后缀检查", unknownDynamic.length === 0);
+  const usedKeys = [...new Set(keyCalls.flatMap((m) => m[2] ? (dynamicKeys[m[1]] || []).map((suffix) => m[1] + suffix) : [m[1]]))];
   ok(`源码里通过 t() 取了 ${usedKeys.length} 个 key`, usedKeys.length > 20);
   const unknownKeys = usedKeys.filter((k) => !(k in loc.MF_ZH));
   ok(`t() 用到的 key 都在词表里（缺失：${unknownKeys.join(", ") || "无"}）`, unknownKeys.length === 0);
 
-  // 界面上的中文只能出现在 locale 段落里：别处出现中文字面量就是漏网的硬编码文案。
-  // 所以扫描范围＝整份源码**减去**词表段（文案（Client locale 服务） → 图标，约 230 行）。
   // 注意别把后半段的结束标记写成「插件入口」：那等于把词表段到插件入口之间的
   // ~2500 行（会话业务 / 长按 / 批量多选 / 转发弹窗 / 槽组件 / DOM 观察——界面文案最
   // 密的地方）整段丢出扫描范围，正是这把尺子最容易悄悄变窄的地方（见下面的自检断言）。

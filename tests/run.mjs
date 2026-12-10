@@ -24,6 +24,10 @@ const suites = [
   "test-decorator.mjs",
   "test-primitives.mjs",
   "test-entry.mjs",
+  "test-handoff-rules.mjs",
+  "test-handoff-runtime.mjs",
+  "test-handoff-host.mjs",
+  "test-handoff-ui.mjs",
 ];
 const INSTALL_HINT = "cd tests && npm i --no-save jsdom react@18 react-dom@18";
 
@@ -34,7 +38,7 @@ let failed = 0;
 for (const suite of suites) {
   const r = spawnSync(process.execPath, [path.join(here, suite)], { encoding: "utf8" });
   const out = (r.stdout || "") + (r.stderr || "");
-  const summary = (out.match(/^=== .* ===$/m) || ["(no summary)"])[0];
+  const summary = (out.match(/^=== .* ===$/m) || [out.split("\n").filter(line => /^(?:ℹ|#) (?:tests|pass|fail|skipped)\b/.test(line)).join("; ") || "(no summary)"])[0];
   // 套件的 SKIP 契约：打印 SKIP 且 exit 0（非 0 退出说明是崩了，不算 SKIP）。
   const skip = /^SKIP/m.test(out) && r.status === 0;
   const bad = !skip && r.status !== 0;
@@ -42,7 +46,7 @@ for (const suite of suites) {
   if (skip) skipped.push(suite);
   const verdict = bad ? "FAIL" : skip ? (allowSkip ? "SKIP" : "FAIL(skip)") : "PASS";
   console.log(`${verdict.padEnd(10)} ${suite.padEnd(20)} ${skip ? "(依赖缺失)" : summary}`);
-  if (bad) console.log(out.split("\n").filter((l) => /^FAIL/.test(l)).join("\n"));
+  if (bad) console.log(out.split("\n").filter(line => /^\s*FAIL|^not ok|^✖|Error:|ERR_|^\s+(?:error:|actual:|expected:|operator:)/.test(line)).slice(0, 40).join("\n"));
   if (skip) console.log(out.split("\n").filter((l) => /SKIP|npm i/.test(l)).join("\n"));
 }
 

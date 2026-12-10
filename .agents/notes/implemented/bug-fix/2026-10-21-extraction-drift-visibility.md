@@ -26,6 +26,11 @@ Status: implemented
 - 呈现: 打开弹窗时取一次快照 (lib/client.js:3385), `describeExtractIssues` (lib/client.js:3334) 把 code 翻成人话 (按词条去重、最多三条), 紧跟既有 boundaryIssue 行渲染一条 `.dsh-mf-warn` (lib/client.js:3681)。有 issues 才渲染, 无 issues 时零 UI 变化; 关闭按钮复用 `.dsh-mf-picker-close`, **不新增 CSS** (样式段不在可改边界内)。
 - `EXTRACT_ISSUE_TEXT` (lib/client.js:3325) 的键写成字面量而不是提取段的常量: 弹窗段会被 `tests/test-forward-wrap.mjs` 单独 `new Function` eval, 那时提取段不在作用域里, 引用常量会 `ReferenceError`。
 
+## Alternatives considered
+
+- 对空结果一律报警：已有分析指出只含思考链等合法空结果会制造噪声，因此按行与正文节点是否存在区分结构问题。
+- 把告警状态逐层传参：既有 Decision 记录六个调用点中有两个超出当时修改边界，因此采用模块级收集、弹窗一次消费。
+
 ## Consequences
 
 - 结构漂移从"收件人吃亏"变成"发送前看得见"。提示措辞只说**可能**不完整并请用户核对, 因为它不能证明内容错了 —— 空内容的合法来源 (b) 依然存在, 只是不再被误报。

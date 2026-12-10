@@ -24,7 +24,7 @@ Status: implemented
 - 两条纯判据抽到 session 段: `targetStillExists(rows, targetId)` (lib/client.js:2379, 空目标与 `__NEW_SESSION__` 恒有效, 否则 `rows.some(row.id === targetId)`) 与 `isSelfTarget(sourceSessionId, finalTarget)` (lib/client.js:2385)。三处消费: `handleExecute` 自转守卫 (lib/client.js:3593)、`handleExecute` 提交前复验 (lib/client.js:3584)、3s 轮询的候选项刷新 (lib/client.js:3482, 靠 `targetIdRef` 读到最新值而不是闭包里的旧值)。
 - 失效后的落点选“回到 `__NEW_SESSION__`”而不是“清空选择”: 新建会话永远有效, 用户不会卡在一个空目标上, 也不会静默改动已选的工作区。
 
-## Alternatives
+## Alternatives considered
 
 - 把 `selectedIds` 换成 `Map<sessionId, Set<unitId>>` 以支持“跨会话多选”。否定: 批量转发的语义是“把这几行合成一条消息”, 跨会话合并的产物既不属于源也不属于目标, 标题该用谁没有正确答案; 保留跨会话选中只会把问题从实现层推到产品层。
 - 作废时静默清空。否定: 用户刚勾完几行, 切个会话回来发现勾选没了却不知道为什么, 等于把状态机的错误归因给用户。给一条可关闭提示的代价只有一对文案 (lib/client.js:94、:241)。
