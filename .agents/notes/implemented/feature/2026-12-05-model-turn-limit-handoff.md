@@ -28,6 +28,7 @@ Status: implemented
 - 关闭模式不主动生成摘要或新建目标；仅提醒模式不会自行创建和投递；自动模式在步骤准入及实际请求边界检查预算。已经冻结或完成交接的源会话仍受保护，关闭规则不会使它与目标并行继续。
 - `continuation_status` 返回本地计数及工作状态水位；`save_continuation_checkpoint` 保存摘要；`continue_session` 显式请求交接；兼容保留 `xingchi_session_handoff` 名称。提前摘要不结束当前任务，最终交接摘要才 concludeTurn。摘要包括目标、约束、已执行外部操作、未完成项、文件和验证证据。
 - `agent/pre-step` 已 claim 的输入在拒绝继续时持久化，并以原生通知提示。工作状态变化后旧摘要不得继续交接。模型没有保存可用摘要时，程序在预算阈值停下，不能承诺强制模型输出合格摘要。
+- 规则在会话已越过 `rolloverAt` 之后才切换到自动模式时，不能把用户输入静默吞掉：步骤准入放行一轮，并在该轮末尾追加“必须在 `rolloverAt` 前写出最终摘要”的指令；实际请求边界记下 `state.grace`（`route`、`rolloverAt`、`at`）并放行一次预占，下一轮起才拦截并保留输入。同一 `rolloverAt` 只放行一次，保存摘要时清除 `grace` 与 `summaryRequest`，抬高 `rolloverAt` 后按新阈值重新计算。`lib/handoff-runtime.js` 的 `preStep`、`stream`、`turnStopping` 三处判定必须一致，否则会出现“界面有提示、模型不跑”或反过来的错配。
 
 ### 目标创建与恢复
 
@@ -93,6 +94,8 @@ Status: implemented
 设置弹窗“未找到”第三轮修复已在真实宿主验收。根因是网关结果信封：真实控制台输出 `{"keys":["ok","value"],"count":0,"raw":"{\"ok\":true,\"value\":{\"writable\":true,\"hasDocument\":true,\"namespaces\":[...]}}"}`，客户端读到的是信封而不是描述对象。`lib/client.js` 新增 `remoteValue()` 并在 `describe` 与 `mutate` 两处解包；`tests/test-handoff-ui.mjs` 的 mock 改为返回信封，并新增失败信封用例。`npm test` 14 个套件全绿，设置 UI 167 项。真实宿主 1280×800 浅色场景：修复前显示“未找到支持此规则契约的插件设置”，修复后弹窗列出 100/80/85；把请求数上限改为 101 后保存出现“模型轮次规则已保存”，`/Users/chen/.dsh/profiles/desktop/cordis.patch.yml` 于 15:17:45 写入该规则；再改回 100 并保存后落盘为 100/80/85；整页重载后重新打开弹窗仍从磁盘读到 100/80/85 且保存按钮为无改动禁用态。前后截图见 [信封修复证据](../../../artifacts/handoff-envelope/REVIEW.md)。本轮未安装、发布或重启宿主。
 
 拦截通知补数字后，`test-handoff-runtime.mjs` 增至 34 项，新增用例断言通知包含估算值、当前阈值与可用组合；`npm test` 14 个套件全绿。真实宿主上该文案需重启宿主后才生效，本次未重启。
+
+越过阈值后的放行改造后，`test-handoff-runtime.mjs` 为 36 项：新增用例断言越阈会话的第一轮 `pre-step` 返回 `enter` 且末条指令含“Final continuation checkpoint required before rollover”，实际请求只预占一次，第二次发送被拒绝并保留在 `pendingMessages`；`npm test` 14 个套件全绿（host 17、设置 UI 192）。死锁的现场证据是三个 glm 会话日志（估算 13/13/9、`phase=blocked`、`reason="missing or stale checkpoint"`）与其中一个会话保留的 4 条 `pendingMessages`。
 
 模型下拉选择已并入同一弹窗并验收。`npm test` 14 个套件全绿，共 892 项，设置 UI 由 167 增至 192 项；新增用例覆盖分组渲染、身份回显、选中写回两个字段、原契约保存、目录外手填、缺少 `remote.session` 与目录读取失败两种降级。真实宿主 1280×800 浅色场景中，弹窗出现“从本地模型选择”并回显当前规则身份，下拉可访问名称包含 `DeepSeek-V4.1-Flash · deepseek-flash` 等真实目录项；未保存、未改配置。证据见 [模型下拉证据](../../../artifacts/handoff-model-picker/REVIEW.md)。
 

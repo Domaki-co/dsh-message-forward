@@ -61,24 +61,42 @@ test("flush failure reserves conservatively and prevents the actual model dispat
   f.host.flush = async () => false; await assert.rejects(f.dispatch(), /durability unavailable/); assert.equal(f.actual(), 0);
 });
 
-test("retry at rollover is blocked before next()", async () => {
+test("first dispatch at rollover runs once, the next is blocked before next()", async () => {
   const f = fixture({ checkpointAt: 1, rolloverAt: 2, limit: 4 });
   await f.dispatch(); f.settle(); await f.dispatch(); f.settle();
-  await assert.rejects(f.dispatch(), /rollover reached/);
-  await drain(f.runtime); assert.equal(f.actual(), 2); assert.equal(f.host.delivered, 0);
+  await f.dispatch(); f.settle();
+  assert.equal(f.actual(), 3);
+  await assert.rejects(f.dispatch(), /blocked until a checkpoint is saved/);
+  await drain(f.runtime); assert.equal(f.actual(), 3); assert.equal(f.host.delivered, 0);
   assert.match(readState(f.session).reason, /missing or stale/);
+});
+
+test("over-budget session allows one turn with a final instruction before blocking", async () => {
+  const f = fixture({ checkpointAt: 1, rolloverAt: 2, limit: 4 });
+  await f.dispatch(); f.settle(); await f.dispatch(); f.settle();
+  const claimed = message("send after the rule turned auto");
+  const allowed = await f.runtime.preStep({ agent: f.agent, messages: [claimed], modelSelection: choice }, async () => ({ kind: "enter", messages: [claimed] }));
+  assert.equal(allowed.kind, "enter");
+  assert.match(allowed.messages.at(-1).content[0].text, /Final continuation checkpoint required before rollover/);
+  await f.dispatch(); f.settle();
+  const blocked = await f.runtime.preStep({ agent: f.agent, messages: [message("second send")], modelSelection: choice }, async () => { throw new Error("must not delegate"); });
+  assert.equal(blocked.kind, "reject");
+  const state = readState(f.session);
+  assert.match(state.reason, /missing or stale/);
+  assert.ok(state.notices.includes("blocked:missing or stale checkpoint"));
+  assert.deepEqual(state.pendingMessages.map(message => message.content[0].text), ["second send"]);
 });
 
 test("blocked notice reports the estimate and workable thresholds", async () => {
   const f = fixture({ checkpointAt: 1, rolloverAt: 2, limit: 4 });
-  await f.dispatch(); f.settle(); await f.dispatch(); f.settle();
+  await f.dispatch(); f.settle(); await f.dispatch(); f.settle(); await f.dispatch(); f.settle();
   await assert.rejects(f.dispatch(), /rollover reached/);
   await drain(f.runtime);
   const texts = f.session.log.filter(event => event.type === "user/message").map(event => event.data.content[0].text);
   const text = texts.at(-1);
-  assert.match(text, /Estimated requests: 2\./);
+  assert.match(text, /Estimated requests: 3\./);
   assert.match(text, /Current limit\/checkpointAt\/rolloverAt: 4\/1\/2\./);
-  assert.match(text, /Workable from here: checkpointAt 2, rolloverAt 4, limit 5\./);
+  assert.match(text, /Workable from here: checkpointAt 3, rolloverAt 5, limit 6\./);
   assert.match(text, /raise rolloverAt \(and limit, if the estimate already reaches it\)/);
 });
 
@@ -155,8 +173,8 @@ for (const kind of ["job", "subagent", "schedule"]) test(`active ${kind} prevent
   f.host.activity = async () => []; f.runtime.schedule(f.agent); await drain(f.runtime); assert.equal(f.host.delivered, 1);
 });
 
-test("claimed inputs at rollover are retained, invalidate old summary and can be restored with budget headroom", async () => {
-  const f = fixture(); for (let i = 0; i < 3; i++) { await f.dispatch(); f.settle(); }
+test("claimed inputs at rollover are retained once the grace dispatch is spent and can be restored with budget headroom", async () => {
+  const f = fixture(); for (let i = 0; i < 4; i++) { await f.dispatch(); f.settle(); }
   await f.runtime.store.update(f.session, state => { state.checkpoint = { sourceSessionId: f.agent.id, route: JSON.stringify([choice.provider, choice.model]), summary: "old", sha256: "bad", watermark: workWatermark(f.session) }; });
   const claimed = message("new request arriving at rollover");
   const blocked = await f.runtime.preStep({ agent: f.agent, messages: [claimed], modelSelection: choice }, async () => { throw new Error("must not delegate"); });
