@@ -89,6 +89,11 @@ test("remind mode notifies at both thresholds without blocking or delivering", a
   assert.ok(texts.some(text => /Continuation: approximately 1 host attempts; checkpointAt=1, rolloverAt=2/.test(text)));
   assert.equal(texts.filter(text => /Continuation reminder: configured rollover threshold reached/.test(text)).length, 2);
   assert.ok(texts.some(text => /\(7 host attempts, rolloverAt=2\)/.test(text)));
+  const rollover = texts.filter(text => /Continuation reminder: configured rollover threshold reached/.test(text));
+  assert.ok(rollover.every(text => /open a new session/i.test(text)));
+  assert.ok(/when you are ready to continue/.test(rollover[0]));
+  assert.ok(/reached the configured limit=4/.test(rollover[1]));
+  assert.ok(texts.some(text => /approximately 1 host attempts[^]*open a new session/.test(text)));
   assert.equal(f.actual(), 7); assert.equal(f.host.delivered, 0); assert.equal(readState(f.session).phase, "running");
 });
 

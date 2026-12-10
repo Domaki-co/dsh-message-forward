@@ -151,7 +151,7 @@ dsh plugin --profile web add "github:Domaki-co/dsh-message-forward#main"
 | 模式 | 行为 |
 |---|---|
 | 关闭（off） | 不自动计数、请求摘要或创建接续会话 |
-| 仅提醒（remind） | 在 `checkpointAt` 与 `rolloverAt` 各提醒一次，越过 `rolloverAt` 后每 5 次请求再提醒一次；不拦请求、不请求摘要、不创建目标 |
+| 仅提醒（remind） | 在 `checkpointAt` 与 `rolloverAt` 各提醒一次，越过 `rolloverAt` 后每 5 次请求再提醒一次；文案直接给出下一步（新开会话或压缩上下文），估算达到 `limit` 时点名；不拦请求、不请求摘要、不创建目标 |
 | 自动接续（auto） | 提前请求并保存摘要，接近接续阈值时停止源会话，满足条件后投递至独立新会话 |
 
 每条规则可分别设置供应商轮次上限的保守估计 `limit`、摘要阈值 `checkpointAt`、接续阈值 `rolloverAt`，必须满足 `checkpointAt < rolloverAt < limit`。内置 `magpie-responses / xingchi/gpt-6.1-sol` 规则默认关闭，采用可编辑的 100 / 80 / 85；这些数值不是对供应商实际限制的保证。200 轮模型可以自行配置为 200 / 170 / 180。

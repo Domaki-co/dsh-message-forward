@@ -18,6 +18,7 @@ Status: implemented
 - 原生 `remote.settings` 经网关返回 `{ok, value}` 信封，失败为 `{ok: false, error}`；客户端必须解包后才能读取 `writable / hasDocument / namespaces`，写入回执同样解包。`lib/client.js` 的 `remoteValue()` 也接受裸结果，并把失败信封转成带 `code` 的错误，使冲突识别仍然有效。直接读信封字段会让弹窗恒显示“未找到支持此规则契约的插件设置”，即使命名空间、schema 和可写性都正常。
 - 模型身份可以直接从宿主模型目录选择。弹窗用 `ctx.get("remote.session").modelCatalog()`（服务 `sessionController`，由 `buildModelCatalog` 遍历 `llm.listProviders()/listModels()`）取得当前可路由的供应商与模型，按供应商分组渲染下拉；选中即写入 `provider` 与 `model` 两个字段，文本框保留用于目录外身份。目录缺失或读取失败时不渲染下拉，静默退回手填，不阻塞保存。
 - 仅提醒模式按阈值提醒，但同一会话+同一模型只提醒一次是错的：提醒过之后继续消耗轮次就没有任何提示。现在 `checkpointAt` 与 `rolloverAt` 各提醒一次，越过 `rolloverAt` 后按 `Math.floor((count+1-rolloverAt)/5)` 分桶，每 5 次请求重复一次，通知里带上当前尝试次数与该阈值；去重键因此改为 `rollover:<route>:<bucket>`。该模式始终不拦请求、不请求摘要、不创建目标。
+- 提醒只报到阈值等于没提醒：真实会话里连着三条提示，用户读完仍不知道要做什么，下一条消息问的是"为什么没有提醒新会话继续"。现在两条提醒都写明下一步——新开会话或压缩上下文；估算达到 `limit` 时改写成"已达配置上限，只能新开会话或压缩后继续"，不再让人自己从数字里推断。
 - 拦截通知必须带可执行的数字。规则在会话已经跑过阈值之后才切换到自动时，摘要从未被请求过，而摘要需要一次模型请求才能写出，于是"先有摘要才放行"变成死锁。通知因此附带当前估算请求数、当前 `limit/checkpointAt/rolloverAt`，以及从估算出发可用的最小组合（`checkpointAt=估算`、`rolloverAt=估算+2`、`limit=估算+3`）；恢复文案改为"估算已达 `limit` 时须同时抬高 `limit`"，旧文案只让抬高 `rolloverAt`，在估算 ≥ `limit` 时无解。
 - 设置服务是可选能力，组件通过 Cordis 公开的 `ctx.get("remote.settings")` 和 `ctx.get("remote")` 查询。直接读取未注入的 `ctx.remote` 会触发 `cannot get property "remote" without inject`；尤其 effect 内未被加载错误处理包住的 `$on` 订阅会使宿主槽错误边界卸载整个 header 入口及其弹窗。现有移动宿主直接渲染 utilities，并非点击后关闭菜单；修复服务访问后保留既有组件归属，关闭重开保留草稿，header 真正卸载时清理订阅。
 
