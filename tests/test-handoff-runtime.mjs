@@ -82,6 +82,16 @@ test("blocked notice reports the estimate and workable thresholds", async () => 
   assert.match(text, /raise rolloverAt \(and limit, if the estimate already reaches it\)/);
 });
 
+test("remind mode notifies at both thresholds without blocking or delivering", async () => {
+  const f = fixture({ mode: "remind", checkpointAt: 1, rolloverAt: 2, limit: 4 });
+  for (let index = 0; index < 7; index++) { await f.dispatch(); f.settle(); }
+  const texts = f.session.log.filter(event => event.type === "user/message").map(event => event.data.content[0].text);
+  assert.ok(texts.some(text => /Continuation: approximately 1 host attempts; checkpointAt=1, rolloverAt=2/.test(text)));
+  assert.equal(texts.filter(text => /Continuation reminder: configured rollover threshold reached/.test(text)).length, 2);
+  assert.ok(texts.some(text => /\(7 host attempts, rolloverAt=2\)/.test(text)));
+  assert.equal(f.actual(), 7); assert.equal(f.host.delivered, 0); assert.equal(readState(f.session).phase, "running");
+});
+
 test("invalid live configuration preserves claimed messages and fails closed", async () => {
   const f = fixture(); f.setConfig(configuration(rule({ rolloverAt: 1 })));
   const claimed = message("do not lose this instruction");
