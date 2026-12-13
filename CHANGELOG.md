@@ -2,6 +2,12 @@
 
 按语义化版本倒序排列。每个版本的 git tag 与提交一一对应，`git tag -n` 读到的附注即本文件中该版本条目的摘要。
 
+## 0.4.1 — 2026-12-13
+
+### 修复
+
+- **0.3.0 宿主上「模型轮次」里的模型下拉整个消失**：宿主 0.3.0 把模型目录从 `session/modelCatalog`（服务 `sessionController`）迁到 `models/catalog`（服务 `modelController`），旧 RPC 在 0.3.0-rc.1 已完全移除，插件探测不到方法就直接不渲染下拉。现在按 `ctx.get("remote.models").catalog()` → `ctx.get("remote.session").modelCatalog()` 顺序探测，两条来源共用同一套信封解包与分组归一化，0.2.x 宿主行为不变；两个来源都没有时才退回手填。
+
 ## 0.4.0 — 2026-12-10
 
 ### 新增

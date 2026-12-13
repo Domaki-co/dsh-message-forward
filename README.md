@@ -130,7 +130,7 @@ dsh plugin --profile web add "github:Domaki-co/dsh-message-forward#main"
 
 ### 环境要求
 - **Node.js**: `>= 20`
-- **DeepSeek Harness (DSH)**: `>=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0`
+- **DeepSeek Harness (DSH)**: `>=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0 || >=0.3.0-0 <0.4.0-0`
 
 插件通过 `cordis.patch.yml` 完成注册，宿主侧入口为 `lib/index.js`，Web 侧 UI 为 `lib/client.js`（零构建手写单文件 Bundle）。
 
@@ -320,7 +320,8 @@ cd tests && npm i --no-save jsdom react@18 react-dom@18
 
 ## 兼容性与运行环境声明
 
-- **支持的 DSH 宿主版本**：`>=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0`。这是「预期可用」的范围声明；逐发行版的「已核对」另记在 `package.json` 的 `dsh.compatibility.dshReleases` 里，目前是 `0.2.0-rc.1`、`0.2.0-rc.2` 与核心预览版 `0.2.1-alpha.1` ~ `0.2.1-alpha.4`。矩阵里没有的版本不等于不能用，只等于「没逐版核对过」。
+- **支持的 DSH 宿主版本**：`>=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0 || >=0.3.0-0 <0.4.0-0`。这是「预期可用」的范围声明；逐发行版的「已核对」另记在 `package.json` 的 `dsh.compatibility.dshReleases` 里，目前是 `0.2.0-rc.1`、`0.2.0-rc.2` 与核心预览版 `0.2.1-alpha.1` ~ `0.2.1-alpha.4`。矩阵里没有的版本不等于不能用，只等于「没逐版核对过」。
+- **0.3.0 线只核对了 `0.3.0-rc.1`**：`dsh.compatibility.dshReleases` 里 `0.3.0-rc.1` 已标记 `compatible`，三条门槛（宿主漂移检测 exit 0、真实宿主手工过核心链路、`npm test` 全绿）都已满足；`>=0.3.0-0 <0.4.0-0` 里其余版本仍只是范围声明，没有逐版核对。0.3.0 线里与本插件相关的宿主变化，以及本版的适配：Client 改用 React 19（插件仍用宿主暴露的标准 prop，不直接依赖 React 版本）、Slot 组件新增必填 `useTheme` 标准 prop（宿主以标准 prop 注入，插件不自行构造）、Component Factory 与 list slot 的输出多了 DOM 根节点（插件只依赖 `data-*` 属性定位，未用直接子元素选择器）、会话表头入口迁入 Session panel（`conversation.session.header.utilities` 槽位不变）、模型目录从 `session/modelCatalog` 迁到 `models/catalog`（本版改为按 `remote.models.catalog` → `remote.session.modelCatalog` 顺序探测）。
 - **客户端与宿主分工**：消息提取和设置界面运行在 Webview/浏览器，接续计数、摘要和投递运行在 Node.js 宿主。接续需要设置、请求中间件及会话控制接口；既有 DOM 兼容矩阵不代表这些新增接口已在每个旧版本上验证。
 
 ### 发布前核对宿主兼容性

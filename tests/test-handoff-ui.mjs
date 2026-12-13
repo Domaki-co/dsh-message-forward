@@ -90,21 +90,22 @@ async function mount(options = {}) {
     model.view = { ...model.view, revision: model.view.revision + 1, value: { ...model.view.value, continuation: clone(operations[0].value) } };
     return clone(model.view);
   };
+  const catalogReply = () => {
+    model.catalogs = (model.catalogs || 0) + 1;
+    if (model.catalogError) throw new Error("catalog");
+    return { ok: true, value: model.catalog || { default: { provider: "magpie-responses", model: "xingchi/gpt-6.1-sol" }, routableProviders: ["magpie-responses"], groups: [{ id: "magpie-responses", name: "Magpie", models: [{ id: "xingchi/gpt-6.1-sol", name: "xingchi gpt-6.1-sol" }, { id: "ciallo/gpt-6-astra", name: "ciallo gpt-6-astra" }] }, { id: "my", name: "my", models: [{ id: "cn:deepseek-v4.1-flash", name: "cn:deepseek-v4.1-flash" }] }], failures: [] } };
+  };
   const ctx = {
     effect: fn => { const off = fn(); effects.push(off); return off; }, inject: () => {}, on,
-    get: name => name === "locale" ? ctx.locale : model.noRemote ? undefined : name === "remote" ? remote : name === "remote.settings" ? remote.settings : name === "remote.session" ? remote.session : undefined,
+    get: name => name === "locale" ? ctx.locale : model.noRemote ? undefined : name === "remote" ? remote : name === "remote.settings" ? remote.settings : name === "remote.session" ? remote.session : name === "remote.models" ? remote.models : undefined,
     locale: { register: (ns, dictionaries) => { dicts = dictionaries; return () => {}; }, bind: () => (key, vars = {}) => {
       let text = dicts[model.lang || "en"][key] || key;
       for (const [name, replacement] of Object.entries(vars)) text = text.split("{" + name + "}").join(String(replacement));
       return text;
     } },
     slots: { inject: (parent, fn) => slots.push(fn()), register: (opts, component) => ({ opts, component }) },
-    remote: { $on: on, session: {
-      modelCatalog: async () => {
-        model.catalogs = (model.catalogs || 0) + 1;
-        if (model.catalogError) throw new Error("catalog");
-        return { ok: true, value: model.catalog || { default: { provider: "magpie-responses", model: "xingchi/gpt-6.1-sol" }, routableProviders: ["magpie-responses"], groups: [{ id: "magpie-responses", name: "Magpie", models: [{ id: "xingchi/gpt-6.1-sol", name: "xingchi gpt-6.1-sol" }, { id: "ciallo/gpt-6-astra", name: "ciallo gpt-6-astra" }] }, { id: "my", name: "my", models: [{ id: "cn:deepseek-v4.1-flash", name: "cn:deepseek-v4.1-flash" }] }], failures: [] } };
-      },
+    remote: { $on: on, models: { catalog: async () => { model.modelsCalls = (model.modelsCalls || 0) + 1; return catalogReply(); } }, session: {
+      modelCatalog: async () => { model.sessionCalls = (model.sessionCalls || 0) + 1; return catalogReply(); },
     }, settings: {
       describe: async () => {
         model.describes++;
@@ -117,6 +118,10 @@ async function mount(options = {}) {
   const remote = ctx.remote;
   if (model.noSettings) delete remote.settings;
   if (model.noSession) delete remote.session;
+  // 0.3.0 起的宿主只挂 remote.models.catalog；legacy 模拟 0.2.x 的 remote.session.modelCatalog
+  if (model.legacy) delete remote.models;
+  else if (remote.session && !model.both) delete remote.session.modelCatalog;
+  if (model.noCatalog) delete remote.models;
   Object.defineProperty(ctx, "remote", { get() { throw Error('cannot get property "remote" without inject'); } });
   let definition;
   dom.window.__ModuleLoader__ = { load: def => { definition = def; } };
@@ -326,7 +331,7 @@ console.log("[8] Local model catalog picker");
   const model = await mount({});
   await flush();
   const picker = $('[data-handoff-pick="0"]');
-  check("Picker renders from the Host model catalog", !!picker);
+  check("Picker renders from the Host remote.models.catalog (0.3.0 contract)", !!picker);
   equal("Picker lists configured models by provider", [...picker.querySelectorAll("option")].map(option => option.textContent), ["Manual entry", "xingchi gpt-6.1-sol · xingchi/gpt-6.1-sol", "ciallo gpt-6-astra · ciallo/gpt-6-astra", "cn:deepseek-v4.1-flash"]);
   equal("Picker reflects the stored identity", picker.value, "magpie-responses\u0000xingchi/gpt-6.1-sol");
   await pick(0, "magpie-responses\u0000ciallo/gpt-6-astra");
@@ -339,9 +344,20 @@ console.log("[8] Local model catalog picker");
   equal("Typed identities fall back to manual entry", $('[data-handoff-pick="0"]').value, "");
   await model.close();
 
-  const absent = await mount({ noSession: true });
+  const legacyHost = await mount({ legacy: true });
   await flush();
-  check("Missing session namespace keeps the text inputs", !$("[data-handoff-pick]") && !!$('[data-handoff-field="provider"]'));
+  check("A 0.2.x Host exposing remote.session.modelCatalog still renders the picker", !!$('[data-handoff-pick="0"]'));
+  await legacyHost.close();
+
+  const bothHost = await mount({ both: true });
+  await flush();
+  check("A Host exposing both sources renders the picker", !!$('[data-handoff-pick="0"]'));
+  equal("remote.models.catalog wins when both exist", [bothHost.modelsCalls, bothHost.sessionCalls || 0], [1, 0]);
+  await bothHost.close();
+
+  const absent = await mount({ noCatalog: true });
+  await flush();
+  check("No catalog source at all keeps the text inputs", !$("[data-handoff-pick]") && !!$('[data-handoff-field="provider"]'));
   await absent.close();
 
   const failed = await mount({ catalogError: true });
