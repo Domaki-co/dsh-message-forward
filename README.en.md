@@ -16,6 +16,7 @@
 
 - [Why This Plugin?](#why-this-plugin)
 - [Key Features](#key-features)
+- [What's New](#whats-new)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
 - [Model Request Limits and Continuation](#model-request-limits-and-continuation)
@@ -113,6 +114,17 @@ Images within extracted messages are captured, converted to standard Base64 payl
   - **Copy Image**: Transcodes and copies the image directly to the system clipboard (on mobile, prioritizes native Web Share sheets);
   - **Forward Image**: Pre-loads the selected image into the forward modal to instantly relay it to other sessions.
 - **Selective Thumbnail Removal / Deletion (Single-Task Focus)**: In accordance with the single-responsibility principle, forward modal thumbnails feature exclusively a clean "Remove Image" (`❌`) action. Easily exclude unwanted images from the forwarding payload without cluttering 62×62px cards. The header image counter updates in real time, and excluded images are omitted from drafts and downstream payloads. Click "Reset original" to restore the full image list at any time.
+
+---
+
+## What's New
+
+| Version | Summary |
+|---|---|
+| **0.4.1** | **DSH 0.3.0 support**: `engines.dsh` now admits `>=0.3.0-0 <0.4.0-0`, with `0.3.0-rc.1` verified release by release. **Model catalog reads the new Host RPC** `models/catalog` (`remote.models`), keeping `session/modelCatalog` as a fallback, so the model dropdown in the request-limit dialog no longer disappears on 0.3.0. |
+| **0.4.0** | **Request limits and automatic continuation**: per-provider/per-model request budgets, with a saved summary handed to a fresh session near the threshold — see [below](#model-request-limits-and-continuation). |
+
+Earlier versions: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
