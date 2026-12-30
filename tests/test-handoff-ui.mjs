@@ -97,7 +97,18 @@ async function mount(options = {}) {
   };
   const ctx = {
     effect: fn => { const off = fn(); effects.push(off); return off; }, inject: () => {}, on,
-    get: name => name === "locale" ? ctx.locale : model.noRemote ? undefined : name === "remote" ? remote : name === "remote.settings" ? remote.settings : name === "remote.session" ? remote.session : name === "remote.models" ? remote.models : undefined,
+    get: name => {
+      model.remoteKeys = model.remoteKeys || [];
+      model.remoteKeys.push(name);
+      if (name === "locale") return ctx.locale;
+      if (model.noRemote) return undefined;
+      if (name === "remote") return remote;
+      // 0.4.0 起 Cordis 关联服务键名是 remote:<ns>；dotOnly 模拟只认旧写法的 0.2/0.3 宿主。
+      const ns = name.startsWith("remote:") || name.startsWith("remote.") ? name.slice(7) : null;
+      if (!ns) return undefined;
+      if (model.dotOnly && name.startsWith("remote:")) return undefined;
+      return remote[ns];
+    },
     locale: { register: (ns, dictionaries) => { dicts = dictionaries; return () => {}; }, bind: () => (key, vars = {}) => {
       let text = dicts[model.lang || "en"][key] || key;
       for (const [name, replacement] of Object.entries(vars)) text = text.split("{" + name + "}").join(String(replacement));
@@ -332,6 +343,8 @@ console.log("[8] Local model catalog picker");
   await flush();
   const picker = $('[data-handoff-pick="0"]');
   check("Picker renders from the Host remote.models.catalog (0.3.0 contract)", !!picker);
+  check("0.4.0 service keys are queried first (remote:settings, remote:models)", model.remoteKeys.includes("remote:settings") && model.remoteKeys.includes("remote:models") && model.remoteKeys.includes("remote:session") === false);
+  check("Dotted keys are not needed on a 0.4.0 Host", !model.remoteKeys.includes("remote.settings"));
   equal("Picker lists configured models by provider", [...picker.querySelectorAll("option")].map(option => option.textContent), ["Manual entry", "xingchi gpt-6.1-sol · xingchi/gpt-6.1-sol", "ciallo gpt-6-astra · ciallo/gpt-6-astra", "cn:deepseek-v4.1-flash"]);
   equal("Picker reflects the stored identity", picker.value, "magpie-responses\u0000xingchi/gpt-6.1-sol");
   await pick(0, "magpie-responses\u0000ciallo/gpt-6-astra");
@@ -348,6 +361,12 @@ console.log("[8] Local model catalog picker");
   await flush();
   check("A 0.2.x Host exposing remote.session.modelCatalog still renders the picker", !!$('[data-handoff-pick="0"]'));
   await legacyHost.close();
+
+  const dotHost = await mount({ dotOnly: true });
+  await flush();
+  check("A 0.2/0.3 Host that only answers remote.settings / remote.models still renders the dialog", !!$('[data-handoff-pick="0"]') && body().includes("Model rounds"));
+  check("Dotted keys are the fallback when the colon form is unknown", dotHost.remoteKeys.includes("remote:settings") && dotHost.remoteKeys.includes("remote.settings") && dotHost.remoteKeys.includes("remote.models"));
+  await dotHost.close();
 
   const bothHost = await mount({ both: true });
   await flush();

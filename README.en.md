@@ -121,7 +121,9 @@ Images within extracted messages are captured, converted to standard Base64 payl
 
 | Version | Summary |
 |---|---|
+| **0.4.2** | **DSH 0.4.0 support**: `engines.dsh` now admits `>=0.4.0-0 <0.5.0-0`, with `0.4.0-rc.2` verified release by release. The Host now names Cordis associated services `remote:<namespace>`; the settings, model-catalog and session lookups prefer the new key and fall back to the old one, so 0.2, 0.3 and 0.4 all work. |
 | **0.4.1** | **DSH 0.3.0 support**: `engines.dsh` now admits `>=0.3.0-0 <0.4.0-0`, with `0.3.0-rc.1` verified release by release. **Model catalog reads the new Host RPC** `models/catalog` (`remote.models`), keeping `session/modelCatalog` as a fallback, so the model dropdown in the request-limit dialog no longer disappears on 0.3.0. |
+: `engines.dsh` now admits `>=0.3.0-0 <0.4.0-0`, with `0.3.0-rc.1` verified release by release. **Model catalog reads the new Host RPC** `models/catalog` (`remote.models`), keeping `session/modelCatalog` as a fallback, so the model dropdown in the request-limit dialog no longer disappears on 0.3.0. |
 | **0.4.0** | **Request limits and automatic continuation**: per-provider/per-model request budgets, with a saved summary handed to a fresh session near the threshold — see [below](#model-request-limits-and-continuation). |
 
 Earlier versions: [CHANGELOG.md](CHANGELOG.md).
@@ -142,7 +144,7 @@ dsh plugin --profile web add "github:Domaki-co/dsh-message-forward#main"
 
 ### Requirements
 - **Node.js**: `>= 20`
-- **DeepSeek Harness (DSH)**: `>=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0`
+- **DeepSeek Harness (DSH)**: `>=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0 || >=0.3.0-0 <0.4.0-0 || >=0.4.0-0 <0.5.0-0`
 
 The plugin registers via `cordis.patch.yml`. The host-side entrypoint is `lib/index.js`, and the Web UI bundle is `lib/client.js` (a zero-build, self-contained single-file bundle).
 
@@ -158,6 +160,8 @@ The plugin registers via `cordis.patch.yml`. The host-side entrypoint is `lib/in
 
 ## Model Request Limits and Continuation
 
+Enable Reminder or Automatic mode for the current model, then select `/handoff` in the current session to continue early. The command queues a prompt asking the model to save a fresh summary using the continuation tools. Delivery to an independent session waits for source and background work to finish. Leave enough model requests for the summary and check that the new session receives it.
+
 Open continuation settings in the conversation header and add rules using exact provider and model IDs. Rules persist in the current DSH configuration across restarts. An empty rule list disables management for every model; unconfigured routes are off.
 
 | Mode | Behavior |
@@ -170,7 +174,7 @@ Each rule sets a conservative `limit`, `checkpointAt` and `rolloverAt`, with `ch
 
 One request means a host model attempt, including generations after tool calls and retries. It is not one user message. Existing history uses a conservative baseline. New attempts reserve and persist their count before dispatch, so a crash can overcount. This is a local estimate, not the supplier's authoritative balance; account quotas and rate limits still apply.
 
-The source history is retained. An independent target receives the task summary: unfinished goals, constraints, completed actions, files, checks and next steps. It must verify external actions before repeating them. Active source tools or background tasks, missing or stale checkpoints, and settings that cannot be inherited safely pause continuation with a reason. Accepted delivery only confirms receipt of the input, not a successful model response.
+The source history is retained. An independent target receives the task summary: unfinished goals, constraints, completed actions, files, checks and next steps. It must verify external actions before repeating them. Active source tools or background tasks, missing or stale checkpoints, and settings that cannot be inherited safely pause continuation with a reason. Accepted delivery only confirms receipt of the input, not a successful model response. The target session title mirrors the source title with a numbered suffix (e.g. `Report` → `Report (1)` → `Report (2)`) and is pinned so automatic titling does not overwrite it; when the source has no title yet, the host still generates one automatically.
 
 Generating a useful summary requires model cooperation, so exact-threshold completion is not guaranteed. If a checkpoint is missing, inspect the failure and available budget before changing thresholds to allow a fresh summary. Do not continue from a stale checkpoint as if it covered the latest work. Summarization, target input and cache rebuilding cost extra; the feature defaults to off.
 
@@ -322,7 +326,9 @@ For more details, see [tests/README.md](tests/README.md).
 
 ## Compatibility & Host Environment
 
-- **Supported DSH Releases**: `>=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0`. That range states what is *expected* to work; per-release verification is recorded separately in `package.json` under `dsh.compatibility.dshReleases` (currently `0.2.0-rc.1`, `0.2.0-rc.2` and core previews `0.2.1-alpha.1` through `0.2.1-alpha.4`). A release missing from the matrix is not known-broken — it simply has not been checked release by release.
+- **Supported DSH Releases**: `>=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0 || >=0.3.0-0 <0.4.0-0 || >=0.4.0-0 <0.5.0-0`. That range states what is *expected* to work; per-release verification is recorded separately in `package.json` under `dsh.compatibility.dshReleases` (currently `0.2.0-rc.1`, `0.2.0-rc.2`, core previews `0.2.1-alpha.1` through `0.2.1-alpha.4`, `0.3.0-rc.1` and `0.4.0-rc.2`). A release missing from the matrix is not known-broken — it simply has not been checked release by release.
+- **0.3.0 line: only `0.3.0-rc.1` has been checked**: `0.3.0-rc.1` is marked `compatible` in `dsh.compatibility.dshReleases`, and all three gates (host drift check exits 0, core flows exercised by hand in the real host, `npm test` fully green) are met; the other releases in `>=0.3.0-0 <0.4.0-0` remain a range declaration only. Host changes on the 0.3.0 line that touch this plugin, and how this release adapts: the Client moved to React 19 (the plugin relies on standard props the Host injects and does not depend on the React version), slot components gained a required `useTheme` standard prop (injected by the Host, never constructed by the plugin), Component Factory and list slots now emit a DOM root node (the plugin locates rows by `data-*` attributes, not direct-child selectors), the session-header entry moved into the Session panel (`conversation.session.header.utilities` unchanged), and the model catalog moved from `session/modelCatalog` to `models/catalog` (this release probes `remote.models.catalog`, then `remote.session.modelCatalog`).
+- **0.4.0 line: only `0.4.0-rc.2` has been checked**: `0.4.0-rc.2` is marked `compatible` in `dsh.compatibility.dshReleases`, and the same three gates are met; the other releases in `>=0.4.0-0 <0.5.0-0` remain a range declaration only. Host changes on the 0.4.0 line that touch this plugin, and how this release adapts: Cordis associated service keys changed from `remote.<namespace>` to `remote:<namespace>` (the Host still silently accepts the old spelling, but it will be removed in a later breaking release); the plugin now reads the settings, model-catalog and session services as `remote:settings` / `remote:models` / `remote:session` first and falls back to the old spelling, leaving 0.2.x and 0.3.x behaviour unchanged. The other 0.4.0 changes (workspace environment model, event options, transcript width variables, session search and scroll marks, subagent options, compaction pressure trigger, and more) were reviewed one by one and do not touch this plugin.
 - **Client and host responsibilities**: extraction and the settings UI run in the Webview/browser; request accounting, checkpoints and delivery run in the Node.js host. Continuation requires settings, request middleware and session control interfaces. The existing DOM compatibility matrix does not mean these new interfaces have been verified on every older release.
 
 ### Checking Host Compatibility Before a Release

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { createHost, installHandoff } from "../lib/handoff-host.js";
 import { digest, HandoffStore, EVENT, readState, workWatermark } from "../lib/handoff-store.js";
@@ -46,6 +47,43 @@ test("target is independent and inherits lexical cwd, workspace group, reasoning
   assert.match(f.calls.prompt[0].content[0].text, /Goal, evidence and unfinished work/); assert.equal(f.calls.prompt[0].mode, "queue");
   assert.ok(f.calls.flushed.indexOf(target.id) >= 0);
   await f.host.deliver(f.source, f.store); assert.equal(f.calls.prompt.length, 1); assert.equal(f.calls.create.length, 1);
+});
+
+test("target title mirrors the source title with an incrementing numeric suffix", async () => {
+  for (const [sourceTitle, expected] of [["1-1+1", "1-1+1 (1)"], ["1-1+1 (1)", "1-1+1 (2)"], ["周报", "周报 (1)"]]) {
+    const f = await fixture();
+    f.source.session.append("session/title", { title: sourceTitle, messageSeqs: [], source: { kind: "provider", provider: "p", model: { provider: "provider", model: "model" } } });
+    const renamed = [];
+    f.ctx.get = name => name === "sessionTitle" ? { rename(session, title) { renamed.push([session.id, title, f.calls.prompt.length]); session.append("session/title", { title, messageSeqs: [], source: { kind: "user" } }); return { title }; } } : undefined;
+    await f.host.deliver(f.source, f.store);
+    assert.deepEqual(renamed, [[f.target().id, expected, 0]]);
+    const titles = f.target().session.log.filter(event => event.type === "session/title");
+    assert.equal(titles.length, 1); assert.equal(titles[0].data.title, expected); assert.equal(titles[0].data.source.kind, "user");
+    assert.equal(f.source.session.log.filter(event => event.type === "session/title").length, 1);
+  }
+});
+
+test("target title keeps the numeric suffix when the host truncates a long title", async () => {
+  const f = await fixture(); const long = "长".repeat(40);
+  f.source.session.append("session/title", { title: long, messageSeqs: [], source: { kind: "provider" } });
+  const renamed = [];
+  f.ctx.get = name => name === "sessionTitle" ? { rename(session, title) {
+    let out = ""; let used = 0; for (const character of title) { const bytes = Buffer.byteLength(character, "utf8"); if (used + bytes > 120) break; out += character; used += bytes; }
+    out = out.trimEnd(); renamed.push(out); session.append("session/title", { title: out, messageSeqs: [], source: { kind: "user" } }); return { title: out };
+  } } : undefined;
+  await f.host.deliver(f.source, f.store);
+  assert.equal(renamed.at(-1), "长".repeat(38) + " (1)");
+  assert.ok(Buffer.byteLength(renamed.at(-1), "utf8") <= 120);
+});
+
+test("missing or failing host title service never blocks target delivery", async () => {
+  const absent = await fixture(); absent.source.session.append("session/title", { title: "1-1+1", messageSeqs: [], source: { kind: "provider" } });
+  await absent.host.deliver(absent.source, absent.store); assert.equal(absent.calls.deliveries, 1);
+  assert.equal(absent.target().session.log.some(event => event.type === "session/title"), false);
+  const failing = await fixture(); failing.source.session.append("session/title", { title: "1-1+1", messageSeqs: [], source: { kind: "provider" } });
+  failing.ctx.get = name => name === "sessionTitle" ? { rename() { throw new Error("session is not live in this store"); } } : undefined;
+  await failing.host.deliver(failing.source, failing.store); assert.equal(failing.calls.deliveries, 1);
+  assert.equal(readState(failing.source.session).phase, "accepted");
 });
 
 test("custom effective permission knobs copy without copying escalation state", async () => {
@@ -145,6 +183,39 @@ test("continuation records are ignorable plugin records so the session stays loa
   assert.ok(records.length >= 3);
   assert.ok(records.every(event => event.ignorable === true && typeof event.seq === "number" && typeof event.time === "number"));
   assert.ok(records.some(event => event.data.kind === "state") && records.some(event => event.data.kind === "target"));
+});
+
+test("plugin entry registers continuation tools with the desktop session-store export", async () => {
+  const modules = {
+    schemastery: "const schema = new Proxy({}, { get: () => () => schema }); export default schema;",
+    "dsh-tools": "export const defineTool = tool => tool;",
+    "dsh-llm": "export function createUserMessage() {} export function isAgentLoopRequest() {}",
+    "dsh-sandbox-policy": "export function setSandboxMode() {}",
+    "dsh-user-approval": "export function setApprovalPolicy() {}",
+    "dsh-session": "export {};",
+    "dsh-session-store": "export function appendPluginRecord() {}",
+  };
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    const source = modules[specifier.replace(/^@deepseek-ai\//, "")];
+    if (!source) return next(specifier, context);
+    return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
+  } });
+  try {
+    const { apply } = await import("../lib/index.js");
+    const names = [];
+    let startup;
+    const ctx = {
+      inject(keys, install) { startup = install(ctx); },
+      tools: { register(tool) { names.push(tool.name); } },
+      agents: { list: () => [] }, on() {}, effect() {},
+      logger: { warn: (message, reason) => assert.fail(reason) },
+    };
+    await apply(ctx);
+    await startup;
+    assert.deepEqual(names, ["continuation_status", "save_continuation_checkpoint", "continue_session", "xingchi_session_handoff"]);
+  } finally {
+    hooks.deregister();
+  }
 });
 
 test("native registration installs public stream/pre-step hooks and retains legacy tool name", async () => {

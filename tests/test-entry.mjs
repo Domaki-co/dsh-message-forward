@@ -159,7 +159,7 @@ ok("词表非空且 zh/en 键一致",
   && Object.keys(calls.locale[0].dicts.zh).length === Object.keys(calls.locale[0].dicts.en).length);
 
 // --- 命令 -------------------------------------------------------------------
-eq("/forward 命令注册了一次", calls.commands.length, 1);
+eq("/forward 和 /handoff 各注册一次", calls.commands.map(c => c.name).join(","), "forward,handoff");
 const cmd = calls.commands[0] || {};
 eq("命令名是 forward", cmd.name, "forward");
 ok("label 是函数（渲染时才取文案）",
@@ -171,7 +171,21 @@ eq("命令是 action 形态", cmd.ui?.kind, "action");
 ok("run 是函数", typeof cmd.ui?.run === "function");
 
 // --- 清理函数 ---------------------------------------------------------------
-eq("ctx.effect 被用了 6 次（词表 / 命令 / 用户消息按钮 / 多选装饰 / 样式表 / 草稿队列）", calls.effects.length, 6);
+const handoff = calls.commands[1];
+const sent = [];
+ctx.sessions = { using: (id, options, use) => use({ binding: { session: {
+  prompt(content, mode) { sent.push({ id, content, mode }); return { ok: true }; },
+} } }) };
+eq("/handoff 是 action", handoff.ui.kind, "action");
+ok("仅在已有会话可用", handoff.available({ sessionId: "source" }) && !handoff.available({}));
+await handoff.ui.run({});
+await handoff.ui.run({ sessionId: "source" });
+eq("只发送一次", sent.length, 1);
+eq("绑定当前会话", sent[0].id, "source");
+eq("排队发送", sent[0].mode, "queue");
+ok("先读取状态和保存摘要，再请求接续", /continuation_status.*watermark.*save_continuation_checkpoint.*continue_session/.test(sent[0].content[0].text));
+delete ctx.sessions;
+eq("两个命令均注册清理函数", calls.effects.length, 7);
 const cleanups = calls.effects.map((e) => e.dispose);
 eq("每一次 ctx.effect 都拿回了清理函数（规范：注册即返回清理）",
   cleanups.filter((d) => typeof d === "function").length, calls.effects.length);

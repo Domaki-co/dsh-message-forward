@@ -191,6 +191,50 @@ test("remind never creates a target and transferred sources remain blocked even 
   f.setConfig({ version: 1, rules: [] }); await assert.rejects(f.dispatch(), /transferred/);
 });
 
+test("transferred source notices point to the target instead of suggesting threshold changes", async () => {
+  const f = fixture(); for (let i = 0; i < 3; i++) { await f.dispatch(); f.settle(); }
+  await f.runtime.saveCheckpoint(f.agent, { summary: "final", watermark: workWatermark(f.session) }, { concludeTurn() {} });
+  await drain(f.runtime); assert.equal(readState(f.session).phase, "accepted");
+  const before = f.session.log.filter(event => event.type === "user/message").length;
+  const blocked = await f.runtime.preStep({ agent: f.agent, messages: [message("继续")], modelSelection: choice }, async () => { throw new Error("must not delegate"); });
+  await drain(f.runtime);
+  assert.equal(blocked.kind, "reject");
+  const texts = f.session.log.filter(event => event.type === "user/message").slice(before).map(event => event.data.content[0].text);
+  assert.match(texts[0], /本会话已自动接续到新会话 target/);
+  assert.match(texts[0], /调高阈值或关闭规则都无法让本会话恢复/);
+  assert.doesNotMatch(texts[0], /raise rolloverAt|resubmit the source input/);
+  assert.match(texts.at(-1), /本会话已接续到新会话 target/);
+  assert.match(texts.at(-1), /"继续"/);
+  const recovery = f.runtime.status(f.agent).recovery;
+  assert.match(recovery, /target/);
+  assert.doesNotMatch(recovery, /raise rolloverAt|resubmit the source input/);
+});
+
+test("target preparation failures recover delivery without threshold advice", async () => {
+  const f = fixture(); for (let i = 0; i < 3; i++) { await f.dispatch(); f.settle(); }
+  f.host.deliver = async (agent, store) => { await store.update(agent.session, value => { value.phase = "created"; value.targetSessionId = "target"; value.plan = { targetSessionId: "target" }; }); throw new Error("target delivery failed"); };
+  await f.runtime.saveCheckpoint(f.agent, { summary: "final", watermark: workWatermark(f.session) }, { concludeTurn() {} });
+  await drain(f.runtime);
+  assert.equal(readState(f.session).phase, "created");
+  const text = readState(f.session).lastNotice;
+  assert.match(text, /target delivery failed/);
+  assert.match(text, /delivery\/persistence\/background failures/);
+  assert.doesNotMatch(text, /raise rolloverAt|resubmit the source input/);
+  assert.doesNotMatch(f.runtime.status(f.agent).recovery, /raise rolloverAt/);
+});
+
+test("frozen source waiting on background work gets delivery guidance without threshold advice", async () => {
+  const f = fixture(); for (let i = 0; i < 3; i++) { await f.dispatch(); f.settle(); }
+  f.host.activity = async () => [{ kind: "job", items: [{}] }];
+  await f.runtime.saveCheckpoint(f.agent, { summary: "final", watermark: workWatermark(f.session) }, { concludeTurn() {} });
+  await drain(f.runtime);
+  assert.equal(readState(f.session).phase, "frozen");
+  const text = readState(f.session).lastNotice;
+  assert.match(text, /No threshold change is needed/);
+  assert.doesNotMatch(text, /raise rolloverAt|resubmit the source input/);
+  assert.match(f.runtime.status(f.agent).recovery, /No threshold change is needed/);
+});
+
 test("disabled mode pauses an already frozen delivery and settings resumption needs no source dispatch", async () => {
   const f = fixture(); for (let i = 0; i < 3; i++) { await f.dispatch(); f.settle(); }
   let idle; f.agent.whenIdle = () => new Promise(resolve => { idle = resolve; });
@@ -231,6 +275,47 @@ test("unplanned frozen state with fresh input reopens only after explicit budget
   f.setConfig(configuration(rule({ rolloverAt: 4, limit: 6 })));
   const result = await f.runtime.preStep({ agent: f.agent, messages: [], modelSelection: choice }, async () => ({ kind: "enter", messages: [] }));
   assert.equal(result.kind, "enter"); assert.deepEqual(result.messages[0], fresh); assert.equal(readState(f.session).phase, "running");
+});
+
+test("switching to an unconfigured model releases an unplanned frozen source with retained input", async () => {
+  const f = fixture(); for (let i = 0; i < 3; i++) { await f.dispatch(); f.settle(); }
+  f.host.activity = async () => [{ kind: "job", items: [{}] }];
+  await f.runtime.saveCheckpoint(f.agent, { summary: "final", watermark: workWatermark(f.session) }, { concludeTurn() {} });
+  await drain(f.runtime); const fresh = message("new input");
+  await f.runtime.preStep({ agent: f.agent, messages: [fresh], modelSelection: choice }, async () => ({ kind: "enter", messages: [fresh] })); await drain(f.runtime);
+  assert.equal(readState(f.session).phase, "frozen");
+  const other = { provider: "other", model: "other", reasoningEffort: "high" };
+  f.agent.model = { current: () => other };
+  const result = await f.runtime.preStep({ agent: f.agent, messages: [fresh], modelSelection: other }, async () => ({ kind: "enter", messages: [fresh] }));
+  assert.equal(result.kind, "enter"); assert.deepEqual(result.messages[0], fresh);
+  assert.equal(readState(f.session).phase, "running"); assert.equal(readState(f.session).pendingMessages.length, 0);
+  f.options.provider = "other"; f.options.model = "other"; await f.dispatch();
+  assert.equal(f.actual(), 4); assert.equal(f.host.delivered, 0);
+});
+
+test("switching to a configured non-auto route releases the foreign frozen state on dispatch", async () => {
+  const f = fixture(); for (let i = 0; i < 3; i++) { await f.dispatch(); f.settle(); }
+  f.host.activity = async () => [{ kind: "job", items: [{}] }];
+  await f.runtime.saveCheckpoint(f.agent, { summary: "final", watermark: workWatermark(f.session) }, { concludeTurn() {} });
+  await drain(f.runtime);
+  const other = { provider: "other", model: "other", reasoningEffort: "high" };
+  f.setConfig({ version: 1, rules: [rule(), rule({ ...other, mode: "off" })] });
+  f.agent.model = { current: () => other };
+  f.options.provider = "other"; f.options.model = "other"; await f.dispatch();
+  assert.equal(f.actual(), 4); assert.equal(f.host.delivered, 0); assert.notEqual(readState(f.session).phase, "frozen");
+});
+
+test("switching to an unconfigured model releases a frozen source without pending input", async () => {
+  const f = fixture(); for (let i = 0; i < 3; i++) { await f.dispatch(); f.settle(); }
+  f.host.activity = async () => [{ kind: "job", items: [{}] }];
+  await f.runtime.saveCheckpoint(f.agent, { summary: "final", watermark: workWatermark(f.session) }, { concludeTurn() {} });
+  await drain(f.runtime);
+  const other = { provider: "other", model: "other", reasoningEffort: "high" };
+  f.agent.model = { current: () => other };
+  const result = await f.runtime.preStep({ agent: f.agent, messages: [], modelSelection: other }, async () => ({ kind: "enter", messages: [] }));
+  assert.equal(result.kind, "enter"); assert.notEqual(readState(f.session).phase, "frozen");
+  f.options.provider = "other"; f.options.model = "other"; await f.dispatch();
+  assert.equal(f.actual(), 4); assert.equal(f.host.delivered, 0);
 });
 
 test("route counters are independent and subagent requests remain untouched", async () => {
@@ -347,4 +432,3 @@ test("an unexecuted historical assistant tool intent is not falsely treated as o
   await f.runtime.saveCheckpoint(f.agent, { watermark: status.watermark, summary: "History includes an unexecuted tool intent" }, { concludeTurn() {} });
   wrapper.finish(saveCall); wrapper.end(); assert.equal(f.runtime.checkpointValid(f.agent), true);
 });
-
